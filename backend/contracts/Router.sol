@@ -100,31 +100,57 @@ contract Router is ReentrancyGuard {
         IPool(_pool).burn(msg.sender);
     }
 
-    // *** Swap *** //
-    function _swap(
+    function _executeSwap(
         uint256 _amountIn,
-        address[] memory _path, // path[0] -> tokenIn // path[last] -> tokenOut
-        address _to
-    ) external nonReentrant {
+        address[] memory _path,
+        address _to,
+        uint256 _amountOutMin,
+        uint256 _deadline
+    ) private returns (uint256 amountOut) {
+        require(block.timestamp <= _deadline, "ROUTER: EXPIRED");
         require(_path.length >= 2, "ROUTER: INVALID_PATH");
         require(_amountIn > 0, "ROUTER: Insufficient amount");
-        address _factory = factory; // gas savings
+        require(_to != address(0), "ROUTER: INVALID_ADDRESS");
+        address _factory = factory;
 
-        HelperLibrary._safeTranferFrom(_path[0], msg.sender, HelperLibrary.getPoolAddress(_factory, _path[0], _path[1]), _amountIn);
+        address firstPool = HelperLibrary.getPoolAddress(_factory, _path[0], _path[1]);
+        require(firstPool != address(0), "ROUTER: Pool doesn't exist");
+        HelperLibrary._safeTranferFrom(_path[0], msg.sender, firstPool, _amountIn);
 
         for (uint256 i = 0; i < _path.length - 1; i++) {
             (address tokenIn, address tokenOut) = (_path[i], _path[i + 1]);
-
             address _pool = HelperLibrary.getPoolAddress(_factory, tokenIn, tokenOut);
-            uint256 _amountOut = IPool(_pool).getAmountOut(tokenIn, _amountIn);
-
-            (uint256 amountOut1, uint256 amountOut2) = (uint256(0), _amountOut);
+            require(_pool != address(0), "ROUTER: Pool doesn't exist");
+            uint256 currentAmountOut = IPool(_pool).getAmountOut(tokenIn, _amountIn);
+            (address poolToken1, ) = IPool(_pool).getTokens();
+            uint256 amountOut1 = tokenIn == poolToken1 ? 0 : currentAmountOut;
+            uint256 amountOut2 = tokenIn == poolToken1 ? currentAmountOut : 0;
             address to = i < _path.length - 2
-                ? HelperLibrary.getPoolAddress(_factory, tokenOut, _path[i + 2]) // sending tokens to next pool
+                ? HelperLibrary.getPoolAddress(_factory, tokenOut, _path[i + 2])
                 : _to;
-
             require(to != address(0), "ROUTER: INVALID_ADDRESS");
             _amountIn = IPool(_pool).swap(amountOut1, amountOut2, to);
+            if (i == _path.length - 2) amountOut = _amountIn;
         }
+        require(amountOut >= _amountOutMin, "ROUTER: INSUFFICIENT_OUTPUT");
+    }
+
+    // Legacy entry point retained for ABI compatibility. Prefer swapExactTokensForTokens.
+    function _swap(
+        uint256 _amountIn,
+        address[] memory _path,
+        address _to
+    ) external nonReentrant {
+        _executeSwap(_amountIn, _path, _to, 0, type(uint256).max);
+    }
+
+    function swapExactTokensForTokens(
+        uint256 _amountIn,
+        uint256 _amountOutMin,
+        address[] memory _path,
+        address _to,
+        uint256 _deadline
+    ) external nonReentrant returns (uint256 amountOut) {
+        amountOut = _executeSwap(_amountIn, _path, _to, _amountOutMin, _deadline);
     }
 }
