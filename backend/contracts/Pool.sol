@@ -50,6 +50,9 @@ contract Pool is ReentrancyGuard, LiquidityToken {
     /////////////////////////
 
     constructor(address[2] memory _pair, uint8 _fee) {
+        require(_pair[0] != address(0) && _pair[1] != address(0), "POOL: INVALID_TOKEN");
+        require(_pair[0] != _pair[1], "POOL: SAME_TOKEN");
+        require(_fee <= 100, "POOL: INVALID_FEE");
         token1 = _pair[0];
         token2 = _pair[1];
         fee = _fee;
@@ -68,9 +71,10 @@ contract Pool is ReentrancyGuard, LiquidityToken {
             liquidity = Math.sqrt(amount1 * amount2).sub(MINIMUM_LIQUIDITY);
             _mint(address(0), MINIMUM_LIQUIDITY);
         } else {
-            liquidity =
-                (((amount1 * _totalSupply) / _reserve1) + ((amount2 * _totalSupply) / _reserve2)) /
-                2;
+            liquidity = Math.min(
+                (amount1 * _totalSupply) / _reserve1,
+                (amount2 * _totalSupply) / _reserve2
+            );
         }
 
         require(liquidity > 0, "POOL: MINT_INSUFFICIENT_LIQUIDITY");
@@ -104,20 +108,40 @@ contract Pool is ReentrancyGuard, LiquidityToken {
         uint256 _amountOut2,
         address _to
     ) external nonReentrant returns (uint256 amountOut) {
-        (uint120 _reserve1, uint120 _reserve2, ) = getReserves(); // gas savings
+        (uint120 _reserve1, uint120 _reserve2, uint8 _fee) = getReserves();
+        require(_to != address(0), "POOL: INVALID_RECIPIENT");
         require(_amountOut1 > 0 || _amountOut2 > 0, "POOL: SWAP_INSUFFICIENT_AMOUNT");
         require(
             _amountOut1 < _reserve1 && _amountOut2 < _reserve2,
             "POOL: SWAP_INSUFFICIENT_LIQUIDITY"
         );
 
-        (address _token1, address _token2) = getTokens(); // gas savings
+        (address _token1, address _token2) = getTokens();
         if (_amountOut1 > 0) HelperLibrary._safeTranfer(_token1, _to, _amountOut1);
         if (_amountOut2 > 0) HelperLibrary._safeTranfer(_token2, _to, _amountOut2);
 
+        uint256 balance1 = IERC20(_token1).balanceOf(address(this));
+        uint256 balance2 = IERC20(_token2).balanceOf(address(this));
+        uint256 amountIn1 = balance1 > uint256(_reserve1) - _amountOut1
+            ? balance1 - (uint256(_reserve1) - _amountOut1)
+            : 0;
+        uint256 amountIn2 = balance2 > uint256(_reserve2) - _amountOut2
+            ? balance2 - (uint256(_reserve2) - _amountOut2)
+            : 0;
+        require(amountIn1 > 0 || amountIn2 > 0, "POOL: SWAP_INSUFFICIENT_INPUT");
+
+        uint256 balance1Adjusted = (balance1 * 10000) - (amountIn1 * _fee);
+        uint256 balance2Adjusted = (balance2 * 10000) - (amountIn2 * _fee);
+        require(
+            balance1Adjusted * balance2Adjusted >=
+                uint256(_reserve1) * uint256(_reserve2) * 10000 * 10000,
+            "POOL: K"
+        );
+        require(balance1 <= type(uint120).max && balance2 <= type(uint120).max, "POOL: RESERVE_OVERFLOW");
+
         amountOut = _amountOut1 > 0 ? _amountOut1 : _amountOut2;
-        reserve1 = uint120(IERC20(_token1).balanceOf(address(this)));
-        reserve2 = uint120(IERC20(_token2).balanceOf(address(this)));
+        reserve1 = uint120(balance1);
+        reserve2 = uint120(balance2);
         emit Swap(_token1, _amountOut1, _token2, _amountOut2);
     }
 
@@ -128,11 +152,12 @@ contract Pool is ReentrancyGuard, LiquidityToken {
     {
         // deci -> 2 (mutiple fee by 100 in frontend)
         (uint256 _reserve1, uint256 _reserve2, uint8 _fee) = getReserves();
-        (address _token1, ) = getTokens();
+        (address _token1, address _token2) = getTokens();
 
         (uint256 reserveIn, uint256 reserveOut) = _token1 == _tokenIn
             ? (_reserve1, _reserve2)
             : (_reserve2, _reserve1);
+        require(_tokenIn == _token1 || _tokenIn == _token2, "POOL: INVALID_TOKEN");
 
         uint256 amountInWithFee = _amountIn * (10000 - _fee);
         uint256 numerator = (reserveOut * amountInWithFee);

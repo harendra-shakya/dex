@@ -344,5 +344,24 @@ describe("dex tests", function () {
                 )
             ).to.emit(pool, "Swap");
         });
+        it("rejects a direct pool drain without input", async function () {
+            const reserves = await pool.getReserves();
+            await expect(
+                pool.connect(user2).swap(reserves._reserve1.sub(1), 0, await user2.getAddress())
+            ).to.be.revertedWith("POOL: SWAP_INSUFFICIENT_INPUT");
+        });
+        it("handles reverse-direction swaps", async function () {
+            const swapAmount = ethers.utils.parseEther("1");
+            await daiToken.approve(router.address, ethers.utils.parseEther("10000000000000"));
+            const beforeDai = await daiToken.balanceOf(await user.getAddress());
+            const beforeWeth = await wethToken.balanceOf(await user.getAddress());
+            await router._swap(
+                swapAmount,
+                [daiToken.address, wethToken.address],
+                await user.getAddress()
+            );
+            expect(await daiToken.balanceOf(await user.getAddress())).to.equal(beforeDai.sub(swapAmount));
+            expect(await wethToken.balanceOf(await user.getAddress())).to.be.gt(beforeWeth);
+        });
     });
 });

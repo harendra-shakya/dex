@@ -16,8 +16,9 @@ contract Factory {
         address _token2,
         uint8 _fee
     ) external {
+        require(_token1 != address(0) && _token2 != address(0), "Invalid token");
         require(_token1 != _token2, "Same token not allowed");
-        require(_fee <= 100, "Invalid fee amount");
+        require(_fee == 1 || _fee == 30 || _fee == 100, "Invalid fee amount");
         require(s_pairTokens[_token1][_token2][_fee] == address(0), "Pair already exist");
 
         address[2] memory pairTokens = [_token1, _token2];
